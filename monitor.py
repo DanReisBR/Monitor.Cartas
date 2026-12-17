@@ -26,12 +26,13 @@ def contar_produtos():
 
 
 def avisar(mensagem):
-    parametros = urllib.parse.urlencode({
-        "phone": os.environ["CALLMEBOT_PHONE"],
-        "apikey": os.environ["CALLMEBOT_APIKEY"],
+    dados = urllib.parse.urlencode({
+        "chat_id": os.environ["TELEGRAM_CHAT_ID"],
         "text": mensagem,
-    })
-    print(baixar("https://api.callmebot.com/whatsapp.php?" + parametros))
+    }).encode()
+    url = f"https://api.telegram.org/bot{os.environ['TELEGRAM_TOKEN']}/sendMessage"
+    with urllib.request.urlopen(url, data=dados, timeout=30) as resposta:
+        print("Aviso enviado:", resposta.status)
 
 
 anterior = int(ESTADO.read_text()) if ESTADO.exists() else VALOR_INICIAL
