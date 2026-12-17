@@ -3,6 +3,8 @@ import json
 import os
 import re
 import sys
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
@@ -19,16 +21,33 @@ def baixar(url):
         return resposta.read().decode("utf-8", errors="replace")
 
 
+FOTOS = {}
+
+
 class LeitorProdutos(HTMLParser):
     def __init__(self):
         super().__init__()
         self.produtos = {}
+        self.link = None
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
-        link = attrs.get("href") or ""
-        if tag == "a" and link.endswith("/p") and attrs.get("title"):
-            self.produtos[urllib.parse.urljoin(SITE, link)] = attrs["title"].strip()
+        if tag == "a":
+            link = attrs.get("href") or ""
+            self.link = None
+            if link.endswith("/p") and attrs.get("title"):
+                self.link = urllib.parse.urljoin(SITE, link)
+                self.produtos[self.link] = attrs["title"].strip()
+        elif tag == "img" and self.link and attrs.get("src"):
+            FOTOS[self.link] = urllib.parse.urljoin(SITE, attrs["src"])
+
+    def handle_endtag(self, tag):
+        if tag == "a":
+            self.link = None
+
+
+def sem_minilatas(produtos):
+    return {link: nome for link, nome in produtos.items() if "minilata" not in nome.lower()}
 
 
 def listar_produtos():
@@ -50,49 +69,64 @@ def listar_produtos():
 
     if len(produtos) != int(total.group(1)):
         sys.exit(f"Lista incompleta: li {len(produtos)} de {total.group(1)} produtos.")
-    return produtos
+    return sem_minilatas(produtos)
+
+
+def telegram(metodo, campos):
+    url = f"https://api.telegram.org/bot{os.environ['TELEGRAM_TOKEN']}/{metodo}"
+    campos["chat_id"] = os.environ["TELEGRAM_CHAT_ID"]
+    dados = urllib.parse.urlencode(campos).encode()
+    for tentativa in range(3):
+        try:
+            with urllib.request.urlopen(url, data=dados, timeout=30) as resposta:
+                print("Aviso enviado:", resposta.status)
+            break
+        except urllib.error.HTTPError as erro:
+            if erro.code != 429 or tentativa == 2:
+                raise
+            time.sleep(30)
+    time.sleep(1.5)
 
 
 def avisar(mensagem):
-    dados = urllib.parse.urlencode({
-        "chat_id": os.environ["TELEGRAM_CHAT_ID"],
-        "text": mensagem,
-    }).encode()
-    url = f"https://api.telegram.org/bot{os.environ['TELEGRAM_TOKEN']}/sendMessage"
-    with urllib.request.urlopen(url, data=dados, timeout=30) as resposta:
-        print("Aviso enviado:", resposta.status)
-
-def formatar(titulo, produtos):
-    itens = [f"• {nome}\n{link}" for link, nome in sorted(produtos.items(), key=lambda p: p[1])]
-    return [titulo] + itens
+    telegram("sendMessage", {"text": mensagem})
 
 
-def enviar(blocos):
-    mensagem = ""
-    for bloco in blocos:
-        if mensagem and len(mensagem) + len(bloco) > 3500:
-            avisar(mensagem)
-            mensagem = ""
-        mensagem += bloco + "\n\n"
-    avisar(mensagem)
+def enviar(titulo, produtos):
+    avisar(titulo)
+    for link, nome in sorted(produtos.items(), key=lambda p: p[1]):
+        legenda = f"{nome}\n{link}"
+        if link in FOTOS:
+            try:
+                telegram("sendPhoto", {"photo": FOTOS[link], "caption": legenda})
+                continue
+            except urllib.error.HTTPError as erro:
+                print("Foto recusada:", erro.code)
+        avisar(legenda)
 
 
 atual = listar_produtos()
-anterior = json.loads(ESTADO.read_text(encoding="utf-8")) if ESTADO.exists() else None
+anterior = None
+if ESTADO.exists():
+    salvo = json.loads(ESTADO.read_text(encoding="utf-8"))
+    for link, valor in salvo.items():
+        if isinstance(valor, dict):
+            salvo[link] = valor["nome"]
+            if valor.get("foto"):
+                FOTOS.setdefault(link, valor["foto"])
+    anterior = sem_minilatas(salvo)
 print(f"Produtos lidos: {len(atual)}")
 
 if anterior is None or os.environ.get("TESTE") == "true":
-    enviar(formatar(f"Monitor ativo: {len(atual)} produtos", atual))
+    enviar(f"Monitor ativo: {len(atual)} produtos", atual)
 
 if anterior is not None:
     novos = {k: v for k, v in atual.items() if k not in anterior}
     sumiram = {k: v for k, v in anterior.items() if k not in atual}
-    blocos = []
     if novos:
-        blocos += formatar(f"🟢 Surgiram ({len(novos)}):", novos)
+        enviar(f"🟢 Surgiram ({len(novos)}):", novos)
     if sumiram:
-        blocos += formatar(f"🔴 Sumiram ({len(sumiram)}):", sumiram)
-    if blocos:
-        enviar(blocos + [f"Total agora: {len(atual)}"])
+        enviar(f"🔴 Sumiram ({len(sumiram)}):", sumiram)
 
-ESTADO.write_text(json.dumps(atual, ensure_ascii=False, indent=2), encoding="utf-8")
+novo_estado = {link: {"nome": nome, "foto": FOTOS.get(link)} for link, nome in atual.items()}
+ESTADO.write_text(json.dumps(novo_estado, ensure_ascii=False, indent=2), encoding="utf-8")
