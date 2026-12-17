@@ -1,0 +1,34 @@
+name: Monitor Copag
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      teste:
+        description: "Enviar mensagem de teste"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: monitor-copag
+
+jobs:
+  checar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 monitor.py
+        env:
+          CALLMEBOT_PHONE: ${{ secrets.CALLMEBOT_PHONE }}
+          CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
+          TESTE: ${{ inputs.teste }}
+      - name: Salvar contagem
+        run: |
+          git config user.name "monitor"
+          git config user.email "monitor@users.noreply.github.com"
+          git add estado.txt
+          git diff --cached --quiet || (git commit -m "Atualiza contagem" && git push)
