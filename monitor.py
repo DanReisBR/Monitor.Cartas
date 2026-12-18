@@ -59,16 +59,26 @@ def listar_produtos():
         sys.exit("A página mudou ou bloqueou o acesso: total ou paginação não encontrados.")
 
     base = SITE + urllib.parse.quote(html.unescape(busca.group()), safe="/?&=%:,+")
+    por_pagina = re.search(r"PS=(\d+)", busca.group())
+    por_pagina = int(por_pagina.group(1)) if por_pagina else 12
+    esperadas = -(-int(total.group(1)) // por_pagina)
+
     produtos = {}
+    paginas = 0
     for numero in range(1, 21):
         leitor = LeitorProdutos()
         leitor.feed(baixar(base + str(numero)))
         if not set(leitor.produtos) - set(produtos):
             break
         produtos.update(leitor.produtos)
+        paginas += 1
 
+    if paginas < esperadas:
+        sys.exit(f"Lista incompleta: só {paginas} de {esperadas} páginas carregaram.")
     if len(produtos) != int(total.group(1)):
-        sys.exit(f"Lista incompleta: li {len(produtos)} de {total.group(1)} produtos.")
+        print(f"AVISO: o site diz {total.group(1)} produtos, mas a lista tem {len(produtos)}.")
+        for link, nome in produtos.items():
+            print(" -", nome, link)
     return sem_minilatas(produtos)
 
 
